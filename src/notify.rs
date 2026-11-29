@@ -216,6 +216,53 @@ impl Pair {
             Ok(())
         }
     }
+
+    /// Reply to the last event with a mutable closure.
+    ///
+    /// ## Handle
+    /// Handle offloads the actual decision of the request to your application.
+    /// It takes a constant reference to the event from the kernel, and a mutable
+    /// reference to the response. Parse the former to populate the latter, and
+    /// the Pair will send the response over.
+    ///
+    /// The request will always be valid, and the ID will already be set.
+    ///
+    /// ## Errors
+    /// `Error::Respond` if the `seccomp_notify_respond` fails
+    pub fn reply_mut<F>(&self, fd: RawFd, mut handle: F) -> Result<(), Error>
+    where
+        F: FnMut(&raw::seccomp_notif, &mut raw::seccomp_notif_resp),
+    {
+        let (req, resp) = unsafe { (&*self.req, &mut *self.resp) };
+
+        // Ensure the request is still valid.
+        let valid = unsafe { raw::seccomp_notify_id_valid(fd, req.id) };
+        if valid != 0 {
+            return Ok(());
+        }
+
+        // Set the ID.
+        resp.id = req.id;
+
+        // Delegate the decision to the closure.
+        handle(req, resp);
+
+        // Send response
+        let respond_ret = unsafe { raw::seccomp_notify_respond(fd.as_raw_fd(), self.resp) };
+        if respond_ret < 0 {
+            respond_ret
+                .checked_mul(-1)
+                .map_or(
+                    Err(Error::Respond(Errno::EINVAL)),
+                    |errno| match Errno::from_raw(errno) {
+                        Errno::ECANCELED => Ok(()),
+                        e => Err(Error::Respond(e)),
+                    },
+                )
+        } else {
+            Ok(())
+        }
+    }
 }
 impl Drop for Pair {
     fn drop(&mut self) {

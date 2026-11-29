@@ -1,2 +1,2 @@
-window.ALL_CRATES = ["seccomp"];
-//{"start":21,"fragment_lengths":[9]}
+window.ALL_CRATES = [{"c":"seccomp"}];
+//{"start":21,"fragment_lengths":[15]}
