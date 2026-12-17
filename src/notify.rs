@@ -21,6 +21,7 @@ use crate::{action::Action, raw, syscall::Syscall};
 use nix::errno::Errno;
 use std::{
     error, fmt,
+    mem::size_of,
     os::fd::{AsRawFd, OwnedFd, RawFd},
     ptr::{self, null_mut},
 };
@@ -156,12 +157,13 @@ impl Pair {
     pub fn recv(&self, fd: RawFd) -> Result<Option<()>, Error> {
         // We need to wipe the structure each time.
         unsafe {
-            ptr::write_bytes(self.req, 0, 1);
+            ptr::write_bytes(self.req.cast::<u8>(), 0, size_of::<raw::seccomp_notif>());
         }
         // Call seccomp_notify_receive
         let ret = unsafe { raw::seccomp_notify_receive(fd, self.req) };
         if ret < 0 {
-            match Errno::last() {
+            let errno = ret.checked_mul(-1).map_or(Errno::EINVAL, Errno::from_raw);
+            match errno {
                 Errno::EINTR | Errno::EAGAIN | Errno::ENOENT => Ok(None),
                 err => Err(Error::Receive(err)),
             }

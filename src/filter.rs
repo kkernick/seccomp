@@ -8,7 +8,7 @@ use nix::errno::Errno;
 use std::{
     fs::File,
     io,
-    os::fd::{IntoRawFd, OwnedFd},
+    os::fd::{AsRawFd, OwnedFd},
     path::Path,
 };
 use thiserror::Error;
@@ -137,7 +137,7 @@ impl Filter {
     /// `Error::Export`: If the underlying `seccomp_export_bpf` does.
     pub fn write(&self, path: &Path) -> Result<OwnedFd, Error> {
         let file = File::create(path)?;
-        match unsafe { raw::seccomp_export_bpf(self.ctx, file.into_raw_fd()) } {
+        match unsafe { raw::seccomp_export_bpf(self.ctx, file.as_raw_fd()) } {
             0 => Ok(File::open(path)?.into()),
             e => Err(Error::Export(Errno::from_raw(e))),
         }

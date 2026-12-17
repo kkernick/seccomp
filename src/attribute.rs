@@ -3,7 +3,7 @@
 use super::raw::scmp_filter_attr::{
     self, SCMP_FLTATR_ACT_BADARCH, SCMP_FLTATR_API_SYSRAWRC, SCMP_FLTATR_API_TSKIP,
     SCMP_FLTATR_CTL_LOG, SCMP_FLTATR_CTL_NNP, SCMP_FLTATR_CTL_OPTIMIZE, SCMP_FLTATR_CTL_SSB,
-    SCMP_FLTATR_CTL_TSYNC,
+    SCMP_FLTATR_CTL_TSYNC, SCMP_FLTATR_CTL_WAITKILL,
 };
 use crate::action::Action;
 use std::fmt;
@@ -42,6 +42,9 @@ pub enum Attribute {
 
     /// Return system return codes.
     ReturnSystemReturnCodes(bool),
+
+    /// Use wait-killable semantics for notify (only fatal signals wake the monitor).
+    WaitKillable(bool),
 }
 impl Attribute {
     /// Get the raw name of the attribute.
@@ -56,6 +59,7 @@ impl Attribute {
             Self::DisableSSB(_) => SCMP_FLTATR_CTL_SSB,
             Self::Optimize(_) => SCMP_FLTATR_CTL_OPTIMIZE,
             Self::ReturnSystemReturnCodes(_) => SCMP_FLTATR_API_SYSRAWRC,
+            Self::WaitKillable(_) => SCMP_FLTATR_CTL_WAITKILL,
         }
     }
 
@@ -69,7 +73,8 @@ impl Attribute {
             | Self::NegativeSyscalls(set)
             | Self::Log(set)
             | Self::DisableSSB(set)
-            | Self::ReturnSystemReturnCodes(set) => u32::from(*set),
+            | Self::ReturnSystemReturnCodes(set)
+            | Self::WaitKillable(set) => u32::from(*set),
             Self::Optimize(strategy) => match strategy {
                 OptimizeStrategy::PriorityAndComplexity => 1,
                 OptimizeStrategy::BinaryTree => 2,
@@ -89,6 +94,7 @@ impl Attribute {
             Self::DisableSSB(_) => "Disable SSB",
             Self::Optimize(_) => "Optimize",
             Self::ReturnSystemReturnCodes(_) => "Return System Return Codes",
+            Self::WaitKillable(_) => "Wait Killable",
         }
     }
 }

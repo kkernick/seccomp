@@ -64,6 +64,7 @@ pub enum scmp_filter_attr {
     SCMP_FLTATR_CTL_SSB = 7,
     SCMP_FLTATR_CTL_OPTIMIZE = 8,
     SCMP_FLTATR_API_SYSRAWRC = 9,
+    SCMP_FLTATR_CTL_WAITKILL = 10,
 }
 
 #[link(name = "seccomp")]
@@ -74,10 +75,11 @@ unsafe extern "C" {
     /// 0. Reserved.
     /// 1. Base Level
     /// 2. Support for `TSYNC`.
-    /// 3. Support for `LOG`.
-    /// 4. Support for `KILL_PROCESS`
-    /// 5. Support for `NOTIFY`
+    /// 3. Support for `LOG` and `KILL_PROCESS`.
+    /// 4. Support for `SSB`.
+    /// 5. Support for `NOTIFY`.
     /// 6. Simultaneous support for `TSYNC` and `NOTIFY`.
+    /// 7. Support for `WAITKILL`.
     ///
     /// Note: This function is never used by wrappers. You are
     /// expected to test the API if you want to use a particular feature.
@@ -111,9 +113,6 @@ unsafe extern "C" {
         arg_cnt: c_uint,
         ...
     ) -> c_int;
-
-    /// Set the priority of a syscall.
-    pub fn seccomp_set_priority(ctx: scmp_filter_attr, syscall: c_int, priority: u8) -> c_int;
 
     /// Export the filter to BPF for Bubblewrap.
     pub fn seccomp_export_bpf(ctx: scmp_filter_ctx, fd: c_int) -> c_int;
