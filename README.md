@@ -59,7 +59,7 @@ Actions are also supplied via `Filter::add_rule`
 * *Negative Syscalls*: Allow negative syscalls. I do not know why you would want this.
 * *Log*: Log all decisions to `audit`, regardless of whether the Action is *Log*.
 * *Disable SSB*:  Disables security mitigation. 
-* *Optimize*: Define how rules are structured within the Filter. Choices include *Binary Tree* and *Priority + Complexity*. Note that because this crate does not expose the rule arguments (Instead only allowing an *Action*), these will make little difference, as the rules are not particularly complicated.
+* *Optimize*: Define how rules are structured within the Filter. Choices include *Binary Tree* and *Priority + Complexity*.
 * *Return System Return Codes*: What it says on the tin.
 
 ## Syscalls
@@ -76,7 +76,7 @@ Syscalls are used in the `Filter::add_rule` function.
 
 *Filters* are the programs that contain *Rules* and *Attributes* for a particular SECCOMP policy. They can be enforced immediately, or written as a BPF file. Filters are the primary means of interacting with both SECCOMP as a whole, and this crate in particular.
 
-A Filter is firstly created through `Filter::new`, which takes a default action. From there, Attributes can be set via `Filter::set_attribute`, and Rules can be added via `Filter::add_rule`. This crate only exposes a subset of Rules, taking only a Syscall, and an Action for that Syscall.
+A Filter is firstly created through `Filter::new`, which takes a default action. From there, Attributes can be set via `Filter::set_attribute`, and Rules can be added via `Filter::add_rule` or `Filter::add_rule_rich`. `add_rule` takes only a Syscall and an Action for that Syscall; `add_rule_rich` additionally takes argument comparisons (`ArgCmp`), which are chained together
 
 The Filter can then be written in BPF format via `Filter::write`, or consumed and immediately loaded for the current program via `Filter::load`.
 

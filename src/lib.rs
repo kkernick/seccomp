@@ -3,6 +3,7 @@
 use std::{error, fmt};
 pub mod action;
 pub mod attribute;
+pub mod compare;
 pub mod filter;
 pub mod notify;
 pub mod raw;
@@ -72,6 +73,7 @@ mod tests {
     use crate::{
         action::Action,
         attribute::{Attribute, OptimizeStrategy},
+        compare::{ArgCmp, Compare},
         filter::Filter,
         syscall::Syscall,
     };
@@ -150,5 +152,45 @@ mod tests {
         filter
             .add_rule(Action::Trap, Syscall::from_number(3))
             .expect("Failed to log syscall 3");
+    }
+
+    #[test]
+    fn add_rule_rich() {
+        let mut filter = Filter::new(Action::KillProcess).expect("Failed to create filter");
+
+        // Allow `read` only when the file descriptor is stdin.
+        filter
+            .add_rule_rich(
+                Action::Allow,
+                Syscall::from_name("read").expect("Failed to get read syscall"),
+                &[ArgCmp::new(0, Compare::Equal, 0)],
+            )
+            .expect("Failed to allow read on fd 0");
+
+        // Log syscall 2 when (arg 0 & 0xff) == 0x10.
+        filter
+            .add_rule_rich(
+                Action::Log,
+                Syscall::from_number(2),
+                &[ArgCmp::masked_eq(0, 0xff, 0x10)],
+            )
+            .expect("Failed to log syscall 2 with a masked comparison");
+
+        // Multiple comparisons are chained together.
+        filter
+            .add_rule_rich(
+                Action::Trap,
+                Syscall::from_number(3),
+                &[
+                    ArgCmp::new(0, Compare::Equal, 0),
+                    ArgCmp::new(1, Compare::LessThan, 10),
+                ],
+            )
+            .expect("Failed to trap syscall 3 with chained comparisons");
+
+        // An empty comparison list behaves like `add_rule`.
+        filter
+            .add_rule_rich(Action::Log, Syscall::from_number(4), &[])
+            .expect("Failed to log syscall 4");
     }
 }

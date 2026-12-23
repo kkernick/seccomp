@@ -67,6 +67,28 @@ pub enum scmp_filter_attr {
     SCMP_FLTATR_CTL_WAITKILL = 10,
 }
 
+/// Comparison operators for syscall arguments. The `_SCMP_CMP_MIN` and
+/// `_SCMP_CMP_MAX` sentinels from the C header are omitted.
+#[repr(C)]
+pub enum scmp_compare {
+    SCMP_CMP_NE = 1,
+    SCMP_CMP_LT = 2,
+    SCMP_CMP_LE = 3,
+    SCMP_CMP_EQ = 4,
+    SCMP_CMP_GE = 5,
+    SCMP_CMP_GT = 6,
+    SCMP_CMP_MASKED_EQ = 7,
+}
+
+/// An argument comparison for use in rules.
+#[repr(C)]
+pub struct scmp_arg_cmp {
+    pub arg: c_uint,
+    pub op: scmp_compare,
+    pub datum_a: u64,
+    pub datum_b: u64,
+}
+
 #[link(name = "seccomp")]
 unsafe extern "C" {
 
@@ -112,6 +134,15 @@ unsafe extern "C" {
         syscall: c_int,
         arg_cnt: c_uint,
         ...
+    ) -> c_int;
+
+    /// Add a rule with an array of argument comparisons.
+    pub fn seccomp_rule_add_array(
+        ctx: scmp_filter_ctx,
+        action: u32,
+        syscall: c_int,
+        arg_cnt: c_uint,
+        arg_array: *const scmp_arg_cmp,
     ) -> c_int;
 
     /// Export the filter to BPF for Bubblewrap.

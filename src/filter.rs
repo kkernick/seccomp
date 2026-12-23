@@ -3,9 +3,10 @@
 #[cfg(feature = "notify")]
 use crate::notify::Notifier;
 
-use super::{action::Action, attribute::Attribute, raw, syscall::Syscall};
+use super::{action::Action, attribute::Attribute, compare::ArgCmp, raw, syscall::Syscall};
 use nix::errno::Errno;
 use std::{
+    ffi::c_uint,
     fs::File,
     io,
     os::fd::{AsRawFd, OwnedFd},
@@ -78,6 +79,9 @@ pub struct Filter {
     /// The raw context from libseccomp.
     ctx: raw::scmp_filter_ctx,
 
+    /// The default action
+    default: Action,
+
     #[cfg(feature = "notify")]
     /// The notifier to call when loading the filter
     notifier: Option<Box<dyn Notifier>>,
@@ -87,20 +91,27 @@ impl Filter {
     ///
     /// ## Errors
     /// `Error::Initialization`: If the underlying `seccomp_init()` does.
-    pub fn new(def_action: Action) -> Result<Self, Error> {
-        let ctx = unsafe { raw::seccomp_init(def_action.into()) };
+    pub fn new(default: Action) -> Result<Self, Error> {
+        let ctx = unsafe { raw::seccomp_init(default.into()) };
         if ctx.is_null() {
             Err(Error::Initialization)
         } else {
             #[cfg(feature = "notify")]
             return Ok(Self {
                 ctx,
+                default,
                 notifier: None,
             });
 
             #[cfg(not(feature = "notify"))]
-            return Ok(Self { ctx });
+            return Ok(Self { ctx, default });
         }
+    }
+
+    /// Get the default action
+    #[must_use]
+    pub const fn default_action(&self) -> Action {
+        self.default
     }
 
     #[cfg(feature = "notify")]
@@ -120,12 +131,49 @@ impl Filter {
         }
     }
 
-    /// Add a rule. Complex rules are not supported.
+    /// Add a rule that applies to every invocation of a syscall.
     ///
     /// ## Errors
     /// `Error::AddRule`: If the underlying `seccomp_rule_add` does.
     pub fn add_rule(&mut self, action: Action, syscall: Syscall) -> Result<(), Error> {
         match unsafe { raw::seccomp_rule_add(self.ctx, action.into(), syscall.into(), 0) } {
+            0 => Ok(()),
+            e => Err(Error::AddRule(action, syscall, Errno::from_raw(e))),
+        }
+    }
+
+    /// Add a rule with argument comparisons.
+    ///
+    /// ## Examples
+    ///
+    /// Allow `read` only when the file descriptor is stdin (0).
+    /// ```rust
+    /// use seccomp::{filter::Filter, action::Action, syscall::Syscall, compare::{ArgCmp, Compare}};
+    /// let mut filter = Filter::new(Action::KillProcess).unwrap();
+    /// filter.add_rule_rich(Action::Allow, Syscall::from_name("read").unwrap(), &[ArgCmp::new(0, Compare::Equal, 0)]).unwrap();
+    /// ```
+    ///
+    /// ## Errors
+    /// `Error::AddRule`: If the underlying `seccomp_rule_add_array` does.
+    pub fn add_rule_rich(
+        &mut self,
+        action: Action,
+        syscall: Syscall,
+        args: &[ArgCmp],
+    ) -> Result<(), Error> {
+        let raw_args: Vec<raw::scmp_arg_cmp> =
+            args.iter().copied().map(raw::scmp_arg_cmp::from).collect();
+        #[allow(clippy::cast_possible_truncation)]
+        let arg_cnt = raw_args.len() as c_uint;
+        match unsafe {
+            raw::seccomp_rule_add_array(
+                self.ctx,
+                action.into(),
+                syscall.into(),
+                arg_cnt,
+                raw_args.as_ptr(),
+            )
+        } {
             0 => Ok(()),
             e => Err(Error::AddRule(action, syscall, Errno::from_raw(e))),
         }
@@ -169,14 +217,17 @@ impl Filter {
     /// This function will panic if `seccomp_load` fails.
     #[allow(clippy::panic)]
     pub fn load(mut self) {
-        if let Some(mut notifier) = self.notifier.take() {
-            match unsafe { raw::seccomp_load(self.ctx) } {
-                0 => {
+        match unsafe { raw::seccomp_load(self.ctx) } {
+            0 => {
+                // The notifier is only present when the filter uses Notify actions.
+                // The filter must still be loaded even without one (e.g. Errno/Allow
+                // defaults with deny rules), so `seccomp_load` runs unconditionally.
+                if let Some(mut notifier) = self.notifier.take() {
                     let fd = unsafe { OwnedFd::from_raw_fd(raw::seccomp_notify_fd(self.ctx)) };
                     notifier.handle(fd);
                 }
-                errno => panic!("Failed to set filter: {errno}"),
             }
+            errno => panic!("Failed to set filter: {errno}"),
         }
     }
 
