@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["get_architecture"],"mod":["action","attribute","filter","notify","raw","syscall"]};
+window.SIDEBAR_ITEMS = {"enum":["Error"],"fn":["get_architecture"],"mod":["action","attribute","compare","filter","notify","raw","syscall"]};
