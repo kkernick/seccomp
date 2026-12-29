@@ -41,8 +41,7 @@ pub enum Error {
 impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Self::Allocation(errno) | Self::Receive(errno) => Some(errno),
-            Self::Respond(_) => None,
+            Self::Allocation(errno) | Self::Receive(errno) | Self::Respond(errno) => Some(errno),
         }
     }
 }
@@ -107,21 +106,23 @@ pub trait Notifier: Send + 'static {
 /// let pair = seccomp::notify::Pair::new().unwrap();
 /// loop {
 ///     match pair.recv(raw) {
-///         Ok(Some(_)) => pair.reply(raw, |req, resp| {
-///             resp.val = 0;
+///         Ok(true) => {
+///             let _ = pair.reply(raw, |req, resp| {
+///                 resp.val = 0;
 ///
-///             // Deny syscall 1.
-///             resp.error = if req.data.nr == 1 {
-///                 EPERM
-///             } else {
-///                 0
-///             };
+///                 // Deny syscall 1.
+///                 resp.error = if req.data.nr == 1 {
+///                     EPERM
+///                 } else {
+///                     0
+///                 };
 ///
-///             // Allow everything else.
-///             resp.flags = 1;
-///         }).unwrap(),
-///         Ok(None) => continue,
-///         Err(_) => break
+///                 // Allow everything else.
+///                 resp.flags = 1;
+///             });
+///         }
+///         Ok(false) => continue,
+///         Err(_) => break,
 ///     }
 /// }
 /// ```
@@ -143,7 +144,7 @@ impl Pair {
             let mut resp: *mut raw::seccomp_notif_resp = null_mut();
             match raw::seccomp_notify_alloc(&raw mut req, &raw mut resp) {
                 0 => (req, resp),
-                e => return Err(Error::Allocation(Errno::from_raw(e))),
+                e => return Err(Error::Allocation(Errno::from_raw(e.wrapping_neg()))),
             }
         };
         Ok(Self { req, resp })
@@ -152,9 +153,11 @@ impl Pair {
     /// Receive a new event.
     /// This function fails if the kernel returns an error.
     ///
+    /// Returns true if an event was received.
+    ///
     /// ## Errors
     /// `Error::Receive`: If `seccomp_notify_receive` returned an error.
-    pub fn recv(&self, fd: RawFd) -> Result<Option<()>, Error> {
+    pub fn recv(&self, fd: RawFd) -> Result<bool, Error> {
         // We need to wipe the structure each time.
         unsafe {
             ptr::write_bytes(self.req.cast::<u8>(), 0, size_of::<raw::seccomp_notif>());
@@ -162,13 +165,13 @@ impl Pair {
         // Call seccomp_notify_receive
         let ret = unsafe { raw::seccomp_notify_receive(fd, self.req) };
         if ret < 0 {
-            let errno = ret.checked_mul(-1).map_or(Errno::EINVAL, Errno::from_raw);
+            let errno = Errno::from_raw(ret.wrapping_neg());
             match errno {
-                Errno::EINTR | Errno::EAGAIN | Errno::ENOENT => Ok(None),
+                Errno::EINTR | Errno::EAGAIN | Errno::ENOENT => Ok(false),
                 err => Err(Error::Receive(err)),
             }
         } else {
-            Ok(Some(()))
+            Ok(true)
         }
     }
 
@@ -188,35 +191,7 @@ impl Pair {
     where
         F: Fn(&raw::seccomp_notif, &mut raw::seccomp_notif_resp),
     {
-        let (req, resp) = unsafe { (&*self.req, &mut *self.resp) };
-
-        // Ensure the request is still valid.
-        let valid = unsafe { raw::seccomp_notify_id_valid(fd, req.id) };
-        if valid != 0 {
-            return Ok(());
-        }
-
-        // Set the ID.
-        resp.id = req.id;
-
-        // Delegate the decision to the closure.
-        handle(req, resp);
-
-        // Send response
-        let respond_ret = unsafe { raw::seccomp_notify_respond(fd.as_raw_fd(), self.resp) };
-        if respond_ret < 0 {
-            respond_ret
-                .checked_mul(-1)
-                .map_or(
-                    Err(Error::Respond(Errno::EINVAL)),
-                    |errno| match Errno::from_raw(errno) {
-                        Errno::ECANCELED => Ok(()),
-                        e => Err(Error::Respond(e)),
-                    },
-                )
-        } else {
-            Ok(())
-        }
+        self.reply_mut(fd, handle)
     }
 
     /// Reply to the last event with a mutable closure.
@@ -237,9 +212,9 @@ impl Pair {
     {
         let (req, resp) = unsafe { (&*self.req, &mut *self.resp) };
 
-        // Ensure the request is still valid.
-        let valid = unsafe { raw::seccomp_notify_id_valid(fd, req.id) };
-        if valid != 0 {
+
+        let rc = unsafe { raw::seccomp_notify_id_valid(fd, req.id) };
+        if rc != 0 {
             return Ok(());
         }
 
@@ -252,15 +227,10 @@ impl Pair {
         // Send response
         let respond_ret = unsafe { raw::seccomp_notify_respond(fd.as_raw_fd(), self.resp) };
         if respond_ret < 0 {
-            respond_ret
-                .checked_mul(-1)
-                .map_or(
-                    Err(Error::Respond(Errno::EINVAL)),
-                    |errno| match Errno::from_raw(errno) {
-                        Errno::ECANCELED => Ok(()),
-                        e => Err(Error::Respond(e)),
-                    },
-                )
+            match Errno::from_raw(respond_ret.wrapping_neg()) {
+                Errno::ECANCELED => Ok(()),
+                e => Err(Error::Respond(e)),
+            }
         } else {
             Ok(())
         }

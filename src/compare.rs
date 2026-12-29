@@ -4,14 +4,15 @@
 use super::raw;
 use std::fmt;
 
+/// Every comparison operator, as an enumeration for iteration.
 pub static COMPARES: [Compare; 7] = [
     Compare::NotEqual,
     Compare::Equal,
-    Compare::LessThan,
+    Compare::MaskedEqual,
     Compare::LessThanOrEqual,
     Compare::GreaterThanOrEqual,
+    Compare::LessThan,
     Compare::GreaterThan,
-    Compare::MaskedEqual,
 ];
 
 /// A comparison operator for a syscall argument, wrapping `scmp_compare`.

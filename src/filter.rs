@@ -5,10 +5,11 @@ use crate::notify::Notifier;
 
 use super::{action::Action, attribute::Attribute, compare::ArgCmp, raw, syscall::Syscall};
 use nix::errno::Errno;
+use smallvec::SmallVec;
 use std::{
     ffi::c_uint,
-    fs::File,
-    io,
+    fs::OpenOptions,
+    io::{self, Seek, SeekFrom},
     os::fd::{AsRawFd, OwnedFd},
     path::Path,
 };
@@ -67,12 +68,12 @@ pub enum Error {
 /// ## Examples
 ///
 /// Load a basic rule that logs everything but `read`.
-/// ```rust
+/// ```rust,no_run
 /// use seccomp::{filter::Filter, action::Action, attribute::Attribute, syscall::Syscall};
 /// let mut filter = Filter::new(Action::Log).unwrap();
 /// filter.set_attribute(Attribute::NoNewPrivileges(true)).unwrap();
 /// filter.add_rule(Action::Allow, Syscall::from_name("read").unwrap()).unwrap();
-/// filter.load();
+/// filter.load().expect("Failed to load filter");
 /// ```
 ///
 pub struct Filter {
@@ -127,7 +128,7 @@ impl Filter {
     pub fn set_attribute(&mut self, attr: Attribute) -> Result<(), Error> {
         match unsafe { raw::seccomp_attr_set(self.ctx, attr.name(), attr.value()) } {
             0 => Ok(()),
-            e => Err(Error::SetAttribute(attr, Errno::from_raw(e))),
+            e => Err(Error::SetAttribute(attr, Errno::from_raw(e.wrapping_neg()))),
         }
     }
 
@@ -138,7 +139,11 @@ impl Filter {
     pub fn add_rule(&mut self, action: Action, syscall: Syscall) -> Result<(), Error> {
         match unsafe { raw::seccomp_rule_add(self.ctx, action.into(), syscall.into(), 0) } {
             0 => Ok(()),
-            e => Err(Error::AddRule(action, syscall, Errno::from_raw(e))),
+            e => Err(Error::AddRule(
+                action,
+                syscall,
+                Errno::from_raw(e.wrapping_neg()),
+            )),
         }
     }
 
@@ -161,7 +166,7 @@ impl Filter {
         syscall: Syscall,
         args: &[ArgCmp],
     ) -> Result<(), Error> {
-        let raw_args: Vec<raw::scmp_arg_cmp> =
+        let raw_args: SmallVec<raw::scmp_arg_cmp, 6> =
             args.iter().copied().map(raw::scmp_arg_cmp::from).collect();
         #[allow(clippy::cast_possible_truncation)]
         let arg_cnt = raw_args.len() as c_uint;
@@ -175,7 +180,11 @@ impl Filter {
             )
         } {
             0 => Ok(()),
-            e => Err(Error::AddRule(action, syscall, Errno::from_raw(e))),
+            e => Err(Error::AddRule(
+                action,
+                syscall,
+                Errno::from_raw(e.wrapping_neg()),
+            )),
         }
     }
 
@@ -184,10 +193,18 @@ impl Filter {
     /// ## Errors
     /// `Error::Export`: If the underlying `seccomp_export_bpf` does.
     pub fn write(&self, path: &Path) -> Result<OwnedFd, Error> {
-        let file = File::create(path)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)?;
         match unsafe { raw::seccomp_export_bpf(self.ctx, file.as_raw_fd()) } {
-            0 => Ok(File::open(path)?.into()),
-            e => Err(Error::Export(Errno::from_raw(e))),
+            0 => {
+                let _ = file.seek(SeekFrom::Start(0))?;
+                Ok(file.into())
+            }
+            e => Err(Error::Export(Errno::from_raw(e.wrapping_neg()))),
         }
     }
 
@@ -213,10 +230,9 @@ impl Filter {
     #[cfg(feature = "notify")]
     /// Loads the policy, optionally executing a Notifier function.
     ///
-    /// ## Panics
-    /// This function will panic if `seccomp_load` fails.
-    #[allow(clippy::panic)]
-    pub fn load(mut self) {
+    /// ## Errors
+    /// `Error::Load`: If the underlying `seccomp_load` does.
+    pub fn load(mut self) -> Result<(), Error> {
         match unsafe { raw::seccomp_load(self.ctx) } {
             0 => {
                 // The notifier is only present when the filter uses Notify actions.
@@ -226,21 +242,21 @@ impl Filter {
                     let fd = unsafe { OwnedFd::from_raw_fd(raw::seccomp_notify_fd(self.ctx)) };
                     notifier.handle(fd);
                 }
+                Ok(())
             }
-            errno => panic!("Failed to set filter: {errno}"),
+            e => Err(Error::Load(Errno::from_raw(e.wrapping_neg()))),
         }
     }
 
     #[cfg(not(feature = "notify"))]
     /// Loads the policy.
     ///
-    /// ## Panics
-    /// This function will panic if `seccomp_load` fails.
-    #[allow(clippy::panic)]
-    pub fn load(self) {
-        let errno = unsafe { raw::seccomp_load(self.ctx) };
-        if errno != 0 {
-            panic!("Failed to set filter: {errno}");
+    /// ## Errors
+    /// `Error::Load`: If the underlying `seccomp_load` does.
+    pub fn load(self) -> Result<(), Error> {
+        match unsafe { raw::seccomp_load(self.ctx) } {
+            0 => Ok(()),
+            e => Err(Error::Load(Errno::from_raw(e.wrapping_neg()))),
         }
     }
 }
@@ -249,8 +265,4 @@ impl Drop for Filter {
         unsafe { raw::seccomp_release(self.ctx) }
     }
 }
-
-// The filter can be shared across threads, but it
-// cannot be modified simultaneously
-unsafe impl Sync for Filter {}
 unsafe impl Send for Filter {}

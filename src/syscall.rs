@@ -87,20 +87,17 @@ impl Syscall {
         let name = unsafe { raw::seccomp_syscall_resolve_num_arch(arch, num) };
 
         if name.is_null() {
-            Err(Error::Code(num))
-        } else {
-            let syscall_name = unsafe {
-                let c_str = CStr::from_ptr(name);
-                if let Ok(result) = c_str.to_str() {
-                    let result = result.to_owned();
-                    free(name.cast::<c_void>());
-                    result
-                } else {
-                    return Err(Error::Code(num));
-                }
-            };
-            Ok(syscall_name)
+            return Err(Error::Code(num));
         }
+
+        let result = unsafe {
+            let c_str = CStr::from_ptr(name);
+            let converted = c_str.to_str().map(str::to_owned);
+            free(name.cast::<c_void>());
+            converted
+        };
+
+        result.map_err(|_| Error::Code(num))
     }
 
     /// Get the numerical value of the syscall.
